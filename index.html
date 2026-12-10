@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>myproxy</title>
+  <style>
+* { box-sizing: border-box; }
+:root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+body { margin: 0; min-height: 100vh; background: #0b1020; color: #edf2ff; }
+.shell { width: min(100% - 28px, 1050px); margin: 0 auto; padding: 28px 0; }
+header, .toolbar, .url-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+header { margin-bottom: 22px; }
+.logo { font-size: 25px; font-weight: 800; letter-spacing: -.8px; }
+.tag { color: #9bb5ff; border: 1px solid #344875; border-radius: 999px; padding: 5px 10px; font-size: 11px; letter-spacing: 1px; }
+.panel { background: #141c31; border: 1px solid #283653; border-radius: 18px; padding: 24px; box-shadow: 0 18px 50px #0004; }
+h1 { margin: 0 0 8px; font-size: 23px; }
+.muted, .notice { color: #aab7d1; font-size: 14px; line-height: 1.6; }
+label { display: block; margin: 18px 0 8px; font-size: 13px; color: #cbd6ed; }
+input { width: 100%; min-width: 0; background: #0c1426; color: #fff; border: 1px solid #3a4b6c; border-radius: 10px; padding: 13px 14px; font: inherit; }
+input:focus { outline: 2px solid #789bff; border-color: transparent; }
+button { border: 0; border-radius: 10px; background: #557cff; color: white; padding: 12px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+form button { margin-top: 14px; }
+.url-row button { margin-top: 0; white-space: nowrap; }
+.secondary { background: #293754; font-size: 13px; }
+.error { color: #ff9c9c; }
+.notice { margin: 12px 0; }
+.frame-wrap { position: relative; min-height: 60vh; background: #fff; border-radius: 12px; overflow: hidden; }
+iframe { display: block; width: 100%; height: 65vh; min-height: 420px; border: 0; background: white; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; color: #526078; text-align: center; pointer-events: none; }
+footer { text-align: center; color: #7584a1; font-size: 12px; padding: 20px; }
+[hidden] { display: none !important; }
+@media (max-width: 600px) {
+  .panel { padding: 18px; }
+  .toolbar { align-items: flex-start; }
+  .url-row { align-items: stretch; flex-direction: column; }
+  .url-row button { width: 100%; }
+  iframe { min-height: 55vh; height: 60vh; }
+}
+</style>
+</head>
+<body>
+  <main class="shell">
+    <header><div class="logo">myproxy</div><span class="tag">PRIVATE</span></header>
+
+    <section id="loginPanel" class="panel" hidden>
+      <h1>ログイン</h1>
+      <p class="muted">パスワードを入力してください。</p>
+      <form action="/login" method="post">
+        <label for="password">パスワード</label>
+        <input id="password" name="password" type="password"
+               autocomplete="current-password" required maxlength="200">
+        <button type="submit">ログイン</button>
+      </form>
+      <p id="loginError" class="error" aria-live="polite"></p>
+    </section>
+
+    <section id="appPanel" class="panel" hidden>
+      <div class="toolbar">
+        <div>
+          <h1>Webビューア</h1>
+          <p class="muted">許可されたサイトをこの画面内に表示します。</p>
+        </div>
+        <form action="/logout" method="post"><button class="secondary" type="submit">ログアウト</button></form>
+      </div>
+      <form id="openForm" class="url-form">
+        <label for="url">表示するURL</label>
+        <div class="url-row">
+          <input id="url" type="url" placeholder="https://example.com"
+                 autocomplete="url" required>
+          <button type="submit">開く</button>
+        </div>
+      </form>
+      <p id="notice" class="notice" role="status">
+        初期設定では example.com のみ許可されています。
+      </p>
+      <div class="frame-wrap">
+        <iframe id="viewer" title="表示中のWebサイト"
+          sandbox="allow-forms allow-scripts allow-same-origin allow-popups"
+          referrerpolicy="no-referrer"></iframe>
+        <div id="empty" class="empty">URLを入力して「開く」を押してください。</div>
+      </div>
+    </section>
+
+    <footer>myproxy · 許可されたサイトのみ表示</footer>
+  </main>
+  <script>
+const loginPanel = document.getElementById("loginPanel");
+const appPanel = document.getElementById("appPanel");
+const openForm = document.getElementById("openForm");
+const urlInput = document.getElementById("url");
+const viewer = document.getElementById("viewer");
+const empty = document.getElementById("empty");
+const notice = document.getElementById("notice");
+
+async function initialize() {
+  try {
+    const response = await fetch("/api/status");
+    const status = await response.json();
+    loginPanel.hidden = status.loggedIn;
+    appPanel.hidden = !status.loggedIn;
+  } catch {
+    loginPanel.hidden = false;
+    appPanel.hidden = true;
+  }
+}
+
+function hostAllowed(host, allowedHosts) {
+  return allowedHosts.some(allowed => host === allowed);
+}
+
+openForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  let parsed;
+  try {
+    parsed = new URL(urlInput.value.trim());
+  } catch {
+    notice.textContent = "正しいURLを入力してください。";
+    return;
+  }
+
+  if (parsed.protocol !== "https:") {
+    notice.textContent = "安全のため HTTPS のURLだけ利用できます。";
+    return;
+  }
+
+  const response = await fetch("/api/allowed-hosts");
+  if (!response.ok) {
+    notice.textContent = "ログイン状態を確認できません。再ログインしてください。";
+    return;
+  }
+  const data = await response.json();
+
+  if (!hostAllowed(parsed.hostname.toLowerCase(), data.hosts)) {
+    notice.textContent = "このサイトは許可リストにありません。管理者に追加を依頼してください。";
+    return;
+  }
+
+  viewer.src = parsed.href;
+  empty.hidden = true;
+  notice.textContent = "表示できない場合、そのサイトが外部フレーム表示を禁止している可能性があります。";
+});
+
+viewer.addEventListener("load", () => {
+  // Cross-origin pages cannot be inspected from this site; a load event
+  // does not guarantee that the destination rendered successfully.
+});
+
+initialize();
+</script>
+</body>
+</html>
